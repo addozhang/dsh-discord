@@ -595,6 +595,34 @@ thread binding + intent 落盘）。设置卡片（Settings→Discord）：guild
 - **Node**：alpha 起 `engines.node = ^24.22.3 || >=26.13.1`；本机 v26.0.0 偏低，
   仅 EBADENGINE 警告、宿主能启动；Node 未升级
 - upgrade guide（rc.5 → alpha.2）各项：插件零引用
+
+**0.2.3-alpha.3 审计与真机验证（2026-12-01，alpha 通道；CLI 已升 alpha.3，用户要求；issue #19）**：
+
+- dist-tags：`latest` = `next` = `0.2.2-rc.5`，`alpha` = `0.2.3-alpha.3`。CI 审计触发
+  issue #19（52 OK / 1 CHANGED / 0 MISSING）：唯一变动为 `dsh-client-ui-slots` 重新
+  回到宿主安装树——`dsh-web-app@0.2.3-alpha.3` 重新将其列为直接依赖，且该包新增
+  `immediately: true` 的 client 入口；`ctx.slots`（`SlotRegistry`）仍由
+  `dsh-client-ui-renderer` 持有，`LocaleNamespaceMap` 等契约兼容。审计脚本已按三段
+  世代（`<0.2.1` 树内 / `0.2.1..0.2.3-alpha.2` 仅 registry / `>=0.2.3-alpha.3`
+  `dsh-web-app` 直接依赖）同步更新，双线（`0.2.3-alpha.3` 与 `--latest`）均恢复
+  **53 OK 全绿**
+- 宿主树核心依赖：`cordis 4.2.0-alpha.2`、`schemastery 3.20.0-alpha.2`、`zod 4.6.6`；
+  运行时零破坏点，不发版（仅更新审计脚本与本文档）
+- 真机（`0.2.3-alpha.3` CLI + `web-test` 装发布版 `0.6.12-rc.1`，Bot Test Server）：
+  零门禁/零 pending（仅无关插件 `dsh-subagent-acp@0.2.2-rc.5` 被版本门拒载）；
+  `adapter.status` RPC 未鉴权 `401`、cookie 鉴权 `200`（`token: configured,
+  connection: connected`）；CDP 验 Settings → Discord 设置卡片正常挂载并显示
+  `Connected` 与白名单、`Runtime/Log errors: []`；REST smoke 9/9；slash ack
+  （`/model show` 296ms、`/project list` 317ms、`/queue list` 310ms、
+  `/permission show` 307ms、`/model select` 306ms）；`/model select` 三段交互级联
+  菜单（Provider → Model → Reasoning）切模型 PASS；`devtools-cdp-mention.mjs`
+  全链（线程 → `⚙️ 1 tool calls this turn ✓ (Shell ×1)` → 流式 → finalize + trace
+  零失败）PASS；`devtools-cdp-ask.mjs` 开放题全链（select → modal 弹出与提交 →
+  Submit → 控件全 disable → 宿主续跑复述 + trace 零失败）PASS；`project bind`
+  段同为 `abctab-internal` 已绑定的环境幂等
+- 环境侧注：`web-test` 原默认模型 `zai-coding-cn/glm-5.4` 先因未设思考档位返回上游
+  400（code `1210`），设 `low` 后返回上游 429（code `1113` 余额不足）；通过
+  `/model select` 切至 `deepseek-official/deepseek-flash` 完成全链验证
 - **插件列表显示名/描述/图标（`locale/` meta 约定）**：宿主 `dsh-app-boot` 的
   `readPluginMeta`（`pluginPackages.metaOf`）不执行插件代码、只读静态资源——
   标题回退链 = `locale/<lang>.json` 的 `meta.title` → package.json `name` →
@@ -624,8 +652,8 @@ thread binding + intent 落盘）。设置卡片（Settings→Discord）：guild
 
 - **CLI = latest 稳定**：`npm view @deepseek-ai/dsh dist-tags` 的 `latest` 对齐
   `dsh --version`；不追 alpha/next（除非明确要求）
-- **当前例外（2026-11-23，用户要求）**：为验证 `0.2.3-alpha.2`，CLI **在
-  alpha.2**，不与 `latest`（rc.5）对齐。alpha 上须用 0.6.11+（0.6.10 拒活）；
+- **当前例外（2026-12-01，用户要求）**：为验证 `0.2.3-alpha.3`，CLI **在
+  alpha.3**，不与 `latest`（rc.5）对齐。alpha 上须用 0.6.11+（0.6.10 拒活）；
   node v26.0.0 低于 alpha engines（仅警告）。回基线：`/opt/homebrew/bin/npm i -g
   @deepseek-ai/dsh@0.2.2-rc.5`
 - **环境三件套**：CLI 宿主 + `web-test` profile + 调试 Chrome（9222）；测试
@@ -832,8 +860,9 @@ scripts/host-surface-audit.sh --latest            # 审计 stable
 4 client 类型包（+2 已死包确认未复活）+ 通道围栏双语义项 + 双层事件信封与
 snapshot 帧 = 当前 **53 项检查**（脚本随迁移增补；0.2.1-rc.2 基线全绿；installSection
 检查语义已随 Config 迁移完成翻转——缺席=正确，回归出现才告警；dsh-client-ui-slots
-检查语义已随 0.2.1 翻转——宿主树缺席=正确、registry 在册为准，脚本按宿主版本
-感知切换新旧语义；baseline() 内部一元存在与否均 OK，仅记录形态）
+检查语义按三段世代感知切换（`<0.2.1` 树内、`0.2.1..0.2.3-alpha.2` 仅 registry、
+`>=0.2.3-alpha.3` 重新作为 `dsh-web-app` 直接依赖回到宿主树）；baseline() 内部一元
+存在与否均 OK，仅记录形态）
 
 ## OpenSpec 工作流
 

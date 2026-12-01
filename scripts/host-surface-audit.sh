@@ -238,25 +238,50 @@ for pkg in dsh-client-ui-settings dsh-client-ui-renderer; do
     MISSING=$((MISSING+1))
   fi
 done
-# dsh-client-ui-slots flipped at 0.2.1: it left the host install tree (only a
-# type-chain devDependency of dsh-client-ui-settings now) but stays published.
-# Correct state on 0.2.1+: absent from the tree, present on the registry at the
-# audited line. The plugin type-imports it from devDependencies, never runtime.
-# Pre-0.2.1 hosts keep the old semantics (tree presence = OK).
-HOST_CORE="$(echo "$HOST_VER" | sed 's/-.*$//')"
+# dsh-client-ui-slots placement across generations:
+#   - < 0.2.1: present in the host install tree.
+#   - 0.2.1 .. 0.2.3-alpha.2: left the host install tree (type-chain devDep of
+#     dsh-client-ui-settings only), staying published on the registry.
+#   - >= 0.2.3-alpha.3: returned to the host install tree as a direct
+#     dependency of dsh-web-app with an `immediately: true` client entry.
+# The plugin only type-imports it from devDependencies, never at runtime.
 SLOTS_TREE="present"; SLOTS_REG="NOT_FOUND"
 [[ -d "$DEEPSEEK_DIR/dsh-client-ui-slots" ]] || SLOTS_TREE="absent"
 SLOTS_REG=$(npm view "@deepseek-ai/dsh-client-ui-slots@$VERSION" version 2>/dev/null || echo "NOT_FOUND")
-NEW_SEMANTICS=$(printf '%s\n0.2.1\n' "$HOST_CORE" | sort -V | head -1)
-if [[ "$NEW_SEMANTICS" == "0.2.1" ]]; then
+SLOTS_GEN=$(node -e '
+  const v = process.argv[1];
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v);
+  if (!m) { console.log("tree-runtime"); process.exit(0); }
+  const [maj, min, pat] = [+m[1], +m[2], +m[3]];
+  const pre = m[4] || "";
+  if ((maj === 0 && min < 2) || (maj === 0 && min === 2 && pat < 1)) {
+    console.log("tree-legacy");
+  } else if (maj === 0 && min === 2 && (pat < 3 || (pat === 3 && /^alpha\.[12]$/.test(pre)))) {
+    console.log("registry-only");
+  } else {
+    console.log("tree-runtime");
+  }
+' "$HOST_VER")
+if [[ "$SLOTS_GEN" == "registry-only" ]]; then
   if [[ "$SLOTS_TREE" == "absent" && "$SLOTS_REG" != "NOT_FOUND" ]]; then
     echo "  ✓ package 'dsh-client-ui-slots' correctly absent from tree (type-chain only; registry: $SLOTS_REG)"
     OK=$((OK+1))
   elif [[ "$SLOTS_TREE" == "present" ]]; then
-    echo "  ⚠ package 'dsh-client-ui-slots' re-appeared in host tree (0.2.1+ expectation: type-chain devDep only)"
+    echo "  ⚠ package 'dsh-client-ui-slots' re-appeared in host tree (0.2.1..0.2.3-alpha.2 expectation: type-chain devDep only)"
     CHANGED=$((CHANGED+1))
   else
     echo "  ✗ package 'dsh-client-ui-slots' — MISSING from registry at $VERSION (plugin type-import would break)"
+    MISSING=$((MISSING+1))
+  fi
+elif [[ "$SLOTS_GEN" == "tree-runtime" ]]; then
+  if [[ "$SLOTS_TREE" == "present" ]]; then
+    echo "  ✓ package 'dsh-client-ui-slots' (0.2.3-alpha.3+ runtime dep of dsh-web-app)"
+    OK=$((OK+1))
+  elif [[ "$SLOTS_REG" != "NOT_FOUND" ]]; then
+    echo "  ⚠ package 'dsh-client-ui-slots' left host tree again (0.2.3-alpha.3+ expectation: dsh-web-app dep; registry: $SLOTS_REG)"
+    CHANGED=$((CHANGED+1))
+  else
+    echo "  ✗ package 'dsh-client-ui-slots' — MISSING from tree and registry at $VERSION"
     MISSING=$((MISSING+1))
   fi
 else
