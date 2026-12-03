@@ -1,30 +1,41 @@
 #!/usr/bin/env bash
-# Verification profile recipe (rev 2, 2026-10-22 — rewritten after the
-# first real-machine deployment taught three lessons the hard way):
+# Verification profile recipe (rev 3, 2026-12-03):
 #
-#   1. NEVER pin dsh-base/dsh-web-app in profile dependencies: the nested
-#      duplicate copies of host-internal packages break the settings
-#      singleton ("The acknowledgement could not be saved"). The bundles
-#      LIST plus Node's upward resolution is enough.
-#   2. `dsh plugin rm` removes the row from the bundles LIST too — a fresh
-#      profile must have its package.json written in full, by hand.
-#   3. The adapter's settings live in the profile's cordis.patch.yml
-#      `config:` block (that is where card saves land) — pre-seeding it
-#      skips the whole settings-card dance.
+#   1. NEVER pin dsh-base/dsh-web-app in profile dependencies: duplicate copies
+#      of host-internal packages break the exact-version compatibility gate.
+#   2. Credential isolation (2026-11-08): web-test uses its own
+#      ~/.dsh/profiles/web-test/.credentials.yaml (mode 600) so the desktop App
+#      and web-test run two distinct bots side by side without gateway kicks.
+#   3. Safe by default: if cordis.patch.yml / package.json already exist,
+#      this script preserves existing provider/credential overrides and ONLY
+#      updates the @addozhang/dsh-discord dependency. Pass --reset-patch only
+#      when bootstrapping a brand-new profile from scratch.
 #
-# Usage: scripts/verify-profile.sh <adapter-tarball> <guild-id> <user-id>
+# Usage:
+#   scripts/verify-profile.sh <adapter-tarball> [guild-id] [user-id] [--reset-patch]
 set -euo pipefail
 
-TARBALL="${1:?usage: verify-profile.sh <adapter-tarball> <guild-id> <user-id>}"
+RESET_PATCH=0
+POSITIONAL=()
+for arg in "$@"; do
+  if [[ "$arg" == "--reset-patch" ]]; then
+    RESET_PATCH=1
+  else
+    POSITIONAL+=("$arg")
+  fi
+done
+
+TARBALL="${POSITIONAL[0]:?usage: verify-profile.sh <adapter-tarball> [guild-id] [user-id] [--reset-patch]}"
 TARBALL="$(cd "$(dirname "$TARBALL")" && pwd)/$(basename "$TARBALL")"
-GUILD="${2:?guild id}"
-OPERATOR="${3:?your discord user id}"
-PROFILE="web-test"
+GUILD="${POSITIONAL[1]:-1562450757805146123}"
+OPERATOR="${POSITIONAL[2]:-}"
+PROFILE="${DSH_TEST_PROFILE:-web-test}"
 DIR="$HOME/.dsh/profiles/${PROFILE}"
-PORT=3081
+CREDS_FILE="${DIR}/.credentials.yaml"
+PORT="${DSH_TEST_PORT:-3081}"
 
 if pgrep -f "profile ${PROFILE}" >/dev/null; then
-  echo "stopping the running ${PROFILE} host first (plugin rm/add races its lock)"
+  echo "stopping the running ${PROFILE} host first (plugin install races package.json.lock)"
   pkill -f "profile ${PROFILE}" || true
   sleep 2
 fi
@@ -32,7 +43,23 @@ fi
 mkdir -p "${DIR}"
 cd "${DIR}"
 
-cat > package.json <<JSON
+if [[ -f package.json ]]; then
+  echo "==> preserving existing ${DIR}/package.json and updating @addozhang/dsh-discord"
+  node -e '
+    const fs = require("node:fs");
+    const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    pkg.dependencies = pkg.dependencies || {};
+    pkg.dependencies["@addozhang/dsh-discord"] = "file:" + process.argv[1];
+    pkg.dsh = pkg.dsh || {};
+    pkg.dsh.profile = pkg.dsh.profile || {};
+    pkg.dsh.profile.bundles = pkg.dsh.profile.bundles || ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"];
+    if (!pkg.dsh.profile.bundles.includes("@addozhang/dsh-discord")) {
+      pkg.dsh.profile.bundles.push("@addozhang/dsh-discord");
+    }
+    fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+  ' "${TARBALL}"
+else
+  cat > package.json <<JSON
 {
   "name": "dsh-profile-${PROFILE}",
   "private": true,
@@ -50,9 +77,10 @@ cat > package.json <<JSON
   }
 }
 JSON
+fi
 
-# Lesson from the pnpm 11 gates: placeholders block every install.
-cat > pnpm-workspace.yaml <<'YAML'
+if [[ ! -f pnpm-workspace.yaml ]]; then
+  cat > pnpm-workspace.yaml <<'YAML'
 packages:
   - .
 nodeLinker: hoisted
@@ -64,10 +92,19 @@ allowBuilds:
   node-pty: true
   protobufjs: true
 YAML
+fi
 
-# Pre-seed the adapter config (same shape card saves produce). The
-# token stays in ~/.dsh/.credentials.yaml (DSH_DISCORD_BOT_TOKEN slot).
-cat > cordis.patch.yml <<YAML
+if [[ -f cordis.patch.yml && "$RESET_PATCH" -eq 0 ]]; then
+  echo "==> preserving existing ${DIR}/cordis.patch.yml (pass --reset-patch to regenerate)"
+  if ! grep -q 'id: credentials' cordis.patch.yml; then
+    echo "WARN: ${DIR}/cordis.patch.yml has no 'id: credentials' override — check credential isolation before starting!" >&2
+  fi
+else
+  if [[ -z "${OPERATOR}" ]]; then
+    echo "ERROR: user-id is required when creating or resetting cordis.patch.yml" >&2
+    exit 2
+  fi
+  cat > cordis.patch.yml <<YAML
 - id: dsh-discord
   name: "@addozhang/dsh-discord"
   config:
@@ -78,7 +115,16 @@ cat > cordis.patch.yml <<YAML
     hostOperatorUserIds:
       - "${OPERATOR}"
     language: auto
+- id: credentials
+  config:
+    path: ${CREDS_FILE}
 YAML
+  echo "==> wrote ${DIR}/cordis.patch.yml with isolated credentials path ${CREDS_FILE}"
+fi
+
+if [[ ! -f "${CREDS_FILE}" ]]; then
+  echo "WARN: ${CREDS_FILE} does not exist yet — copy ~/.dsh/.credentials.yaml, replace DSH_DISCORD_BOT_TOKEN with the test bot token, and chmod 600" >&2
+fi
 
 echo "==> installing adapter from ${TARBALL}"
 pnpm install --no-frozen-lockfile >/dev/null
@@ -88,8 +134,5 @@ echo "==> adapter ${INSTALLED} installed (verify it matches the tarball)"
 
 echo
 echo "Start (trace on):  DSH_DISCORD_TRACE=1 dsh --profile ${PROFILE} --no-open --port ${PORT} > /tmp/${PROFILE}-${PORT}.log 2>&1 &"
-echo "Smoke:             DISCORD_BOT_TOKEN=… node scripts/real-machine-smoke.mjs --guild ${GUILD} --channel <id>"
-echo "Mention E2E:       node scripts/devtools-cdp-mention.mjs 'task…' --trace /tmp/${PROFILE}-${PORT}.log"
-echo
-echo "Cleanup when done (single-host red line):"
-echo "  pkill -f 'profile ${PROFILE}'; rm -rf ${DIR} /tmp/${PROFILE}-${PORT}.log"
+echo "Full suite:        bash scripts/real-machine-full.sh"
+echo "Stop when done:    pkill -f 'profile ${PROFILE}'   # keep ${DIR}/.credentials.yaml intact!"

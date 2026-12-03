@@ -62,7 +62,7 @@ describe('declares the dsh versions the adapter supports (engines.dsh)', () => {
   })
 
   it('admits every dsh line the adapter was real-machine verified on', () => {
-    const verified = ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.5', '0.2.3-alpha.1', '0.2.3-alpha.2']
+    const verified = ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.5', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3']
     expect(verified.filter((version) => !hostAdmits(version))).toEqual([])
   })
 

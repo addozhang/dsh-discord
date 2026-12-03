@@ -1,23 +1,23 @@
 name: Host surface audit
 
-# Smoke-check the plugin's host touchpoints against the latest dsh alpha.
-# Fails when any service, method, export, or envelope shape the adapter
-# depends on is missing or changed — turning "what broke?" from a multi-day
-# archaeology session into a CI notification.
+# Smoke-check the plugin's host touchpoints against the latest dsh alpha and
+# stable (latest) releases. Fails when any service, method, export, or envelope
+# shape the adapter depends on is missing or changed — turning "what broke?"
+# from a multi-day archaeology session into a CI notification.
 #
 # The audit script installs the target dsh release into a temp dir and greps
-# 51 touchpoints (see AGENTS.md "dsh 官方版本升级 playbook" for the full
-# inventory). Exit 1 opens an issue naming what to fix.
+# 53 touchpoints (see AGENTS.md "dsh 官方版本升级 playbook" for the full
+# inventory). Exit 1 opens or updates a `host-drift` issue naming what to fix.
 
 on:
   schedule:
-    - cron: '0 2 * * 1,4' # Mon & Thu 02:00 UTC — catches mid-week and weekend alphas
+    - cron: '0 2 * * 1,4' # Mon & Thu 02:00 UTC — catches mid-week and weekend releases
   workflow_dispatch:
     inputs:
       version:
-        description: 'dsh version to audit (defaults to alpha channel)'
+        description: 'dsh version or dist-tag to audit (leave empty to audit both alpha and latest)'
         required: false
-        default: 'alpha'
+        default: ''
 
 permissions:
   contents: read
@@ -26,19 +26,23 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.version != '' && format('["{0}"]', inputs.version) || '["alpha", "latest"]') }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Run host surface audit
         id: audit
         run: |
-          VERSION="${{ github.event.inputs.version || 'alpha' }}"
+          VERSION="${{ matrix.target }}"
           echo "Auditing @deepseek-ai/dsh@$VERSION"
-          # The script exits 1 on any MISSING or CHANGED — capture but don't fail yet
+          # The script exits 1 on any MISSING or CHANGED — capture so the next step can file an issue
           set +e
           bash scripts/host-surface-audit.sh "$VERSION" > /tmp/audit-report.txt 2>&1
           AUDIT_EXIT=$?
@@ -54,14 +58,18 @@ jobs:
       - name: Open issue on drift
         if: steps.audit.outputs.status == 'FAILED'
         run: |
-          TITLE="Host surface drift detected against @deepseek-ai/dsh@${{ github.event.inputs.version || 'alpha' }}"
+          VERSION="${{ matrix.target }}"
+          TITLE="Host surface drift detected against @deepseek-ai/dsh@$VERSION"
           # Check if an open issue already exists (avoid duplicates per week)
           EXISTING=$(gh issue list --state open --search "$TITLE" --json number --limit 1 | jq 'length')
           if [[ "$EXISTING" != "0" ]]; then
             echo "Issue already open — updating with latest report"
             ISSUE_NUM=$(gh issue list --state open --search "$TITLE" --json number --limit 1 | jq '.[0].number')
             gh issue comment "$ISSUE_NUM" --body "Audit report from $(date -u +%Y-%m-%dT%H:%M:%SZ):
-          $(cat /tmp/audit-report.txt)"
+
+          \`\`\`
+          $(cat /tmp/audit-report.txt)
+          \`\`\`"
           else
             gh issue create \
               --title "$TITLE" \

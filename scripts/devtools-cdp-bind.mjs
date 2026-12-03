@@ -1,59 +1,92 @@
-const GUILD = process.env.GUILD
-const sleep = ms => new Promise(r => setTimeout(r, ms))
-// Target channel: env CHANNEL_ID (default = keep current tab).
+#!/usr/bin/env node
+/**
+ * CDP /project bind driver (updated 2026-12-03).
+ *
+ * Env / flags:
+ *   GUILD / CHANNEL_ID   target guild and channel (default: keep current tab)
+ *   WORKSPACE            optional substring to pick a specific workspace row
+ *   ALLOW_ALREADY_BOUND=1 (or --allow-already-bound)
+ *                        treat an "already exists" refusal as an idempotent
+ *                        PASS when running against a long-lived test guild.
+ */
+import process from 'node:process'
+import {
+  clearComposer,
+  connectDiscordTab,
+  DEFAULT_GUILD,
+  sleep,
+} from './cdp-helpers.mjs'
+
+const GUILD = process.env.GUILD ?? DEFAULT_GUILD
 const CHANNEL = process.env.CHANNEL_ID
-const targets = await (await fetch('http://127.0.0.1:9222/json')).json()
-const page = targets.find(t => t.type === 'page' && t.url.includes('discord.com/channels/'))
-const ws = new WebSocket(page.webSocketDebuggerUrl)
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej })
-let seq = 0; const pending = new Map()
-ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id !== undefined && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id) } }
-const send = (method, params = {}) => new Promise(res => { const id = ++seq; pending.set(id, res); ws.send(JSON.stringify({ id, method, params })) })
-const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result?.result?.value
-const key = k => send('Input.dispatchKeyEvent', k)
-await send('Page.bringToFront'); await send('Emulation.setFocusEmulationEnabled', { enabled: true })
-if (CHANNEL !== undefined && !page.url.includes(CHANNEL)) {
-  await send('Page.navigate', { url: `https://discord.com/channels/${GUILD ?? ''}/${CHANNEL}` })
-  await sleep(4_000)
-}
-await evaluate(`document.querySelector('[role=textbox]')?.focus()`); await sleep(400)
-const type = async ch => {
-  if (ch === ' ') { await key({ type:'keyDown', key:' ', text:' ', code:'Space', windowsVirtualKeyCode:32 }); await key({ type:'keyUp', key:' ', code:'Space', windowsVirtualKeyCode:32 }); await sleep(120) }
-  else if (ch === '/') { await key({ type:'keyDown', key:'/', text:'/', code:'Slash', windowsVirtualKeyCode:191 }); await key({ type:'keyUp', key:'/', code:'Slash', windowsVirtualKeyCode:191 }); await sleep(250) }
-  else { const u = ch.toUpperCase(); await key({ type:'keyDown', key:ch, text:ch, code:`Key${u}`, windowsVirtualKeyCode:u.charCodeAt(0) }); await key({ type:'keyUp', key:ch, code:`Key${u}`, windowsVirtualKeyCode:u.charCodeAt(0) }); await sleep(30) }
-}
-for (const ch of '/project bind ') await type(ch)
-await sleep(1_200)
-const rows = await evaluate(`[...document.querySelectorAll('[role=option]')].map(o => (o.textContent ?? '').trim()).filter(Boolean).slice(0, 8)`)
-console.log('AUTOCOMPLETE ROWS:', JSON.stringify(rows))
-// highlight index of the row containing 'fiber', navigate with ArrowDown, TAB to accept
 const WANT = process.env.WORKSPACE ?? ''
-const idx = Array.isArray(rows) && WANT !== '' ? rows.findIndex(r => r.includes(WANT)) : -1
-console.log(`target row index: ${String(idx)} (WANT=${JSON.stringify(WANT)})`)
-for (let i = 0; i < (idx > 0 ? idx : 0); i += 1) {
-  await key({ type:'keyDown', key:'ArrowDown', code:'ArrowDown', windowsVirtualKeyCode:40 })
-  await key({ type:'keyUp', key:'ArrowDown', code:'ArrowDown', windowsVirtualKeyCode:40 })
-  await sleep(120)
+const ALLOW_ALREADY_BOUND = process.env.ALLOW_ALREADY_BOUND === '1' || process.argv.includes('--allow-already-bound')
+
+async function main() {
+  const cdp = await connectDiscordTab()
+  try {
+    await cdp.send('Page.bringToFront')
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+    if (CHANNEL !== undefined && !cdp.page.url.includes(CHANNEL)) {
+      await cdp.send('Page.navigate', { url: `https://discord.com/channels/${GUILD}/${CHANNEL}` })
+      await sleep(4_000)
+    }
+
+    await clearComposer(cdp)
+    for (const ch of '/project bind ') await cdp.typeChar(ch)
+    await sleep(1_200)
+
+    const rows = await cdp.evaluate(`[...document.querySelectorAll('[role=option]')].map(o => (o.textContent ?? '').trim()).filter(Boolean).slice(0, 8)`)
+    console.log('AUTOCOMPLETE ROWS:', JSON.stringify(rows))
+    if (!Array.isArray(rows) || rows.length === 0) {
+      console.log('FAIL: /project bind autocomplete returned no rows')
+      process.exit(1)
+    }
+
+    const idx = WANT !== '' ? rows.findIndex((r) => r.includes(WANT)) : -1
+    console.log(`target row index: ${String(idx)} (WANT=${JSON.stringify(WANT)})`)
+    for (let i = 0; i < (idx > 0 ? idx : 0); i += 1) {
+      await cdp.pressKey('ArrowDown', 'ArrowDown', 40)
+      await sleep(120)
+    }
+    await cdp.pressKey('Tab', 'Tab', 9)
+    await sleep(600)
+    await cdp.pressKey('Enter', 'Enter', 13)
+    console.log('submitted; waiting for response…')
+    await sleep(4_000)
+
+    const last = await cdp.evaluate(`(() => {
+      const items = [...document.querySelectorAll('[data-list-item-id]')]
+        .filter(node => /^chat-messages___chat-messages-\\d+-\\d+$/.test(node.getAttribute('data-list-item-id') ?? ''))
+      const l = items.at(-1)
+      return (l?.textContent ?? '').slice(0, 300)
+    })()`)
+    console.log('RESPONSE:', last.slice(0, 180))
+
+    // Idempotent pass path: when the selected workspace is already bound and
+    // caller explicitly opted in, verify the adapter returned a clean refusal.
+    if (ALLOW_ALREADY_BOUND && /already exists|已存在|already bound|已绑定/i.test(last)) {
+      console.log('OK (already-bound idempotent refusal verified; pass WORKSPACE=<unbound> for strict confirm-commit)')
+      process.exit(0)
+    }
+
+    // Click the confirm button if the flow reached it.
+    const deadline = Date.now() + 15_000
+    let clicked = false
+    while (Date.now() < deadline && !clicked) {
+      clicked = (await cdp.evaluate(`(() => {
+        const btn = [...document.querySelectorAll('button')].find(b => /Confirm bind|确认绑定/i.test((b.textContent ?? '').trim()) && b.disabled !== true)
+        if (btn === undefined) return false
+        btn.click()
+        return true
+      })()`)) === true
+      if (!clicked) await sleep(700)
+    }
+    console.log(clicked ? 'CONFIRM CLICKED' : 'no confirm button (already bound or refused — see RESPONSE above)')
+    process.exit(clicked ? 0 : 1)
+  } finally {
+    cdp.close()
+  }
 }
-await key({ type:'keyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9 })
-await key({ type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9 })
-await sleep(600)
-await key({ type:'keyDown', key:'Enter', code:'Enter', windowsVirtualKeyCode:13 })
-await key({ type:'keyUp', key:'Enter', code:'Enter', windowsVirtualKeyCode:13 })
-console.log('submitted; waiting for response…'); await sleep(4_000)
-const last = await evaluate(`(() => { const l = [...document.querySelectorAll('[data-list-item-id]')].at(-1); return (l?.textContent ?? '').slice(0, 300) })()`)
-console.log('RESPONSE:', last.slice(0, 160))
-// Click the confirm button if the flow reached it.
-const deadline = Date.now() + 15000
-let clicked = false
-while (Date.now() < deadline && !clicked) {
-  clicked = (await evaluate(`(() => {
-    const btn = [...document.querySelectorAll('button')].find(b => /onfirm bind|确认绑定/i.test((b.textContent ?? '').trim()))
-    if (btn === undefined) return false
-    btn.click(); return true
-  })()`)) === true
-  if (!clicked) await sleep(700)
-}
-console.log(clicked ? 'CONFIRM CLICKED' : 'no confirm button (already bound or refused — see RESPONSE above)')
-ws.close()
-process.exit(clicked ? 0 : 1)
+
+main().catch((cause) => { console.error(String(cause)); process.exit(2) })
