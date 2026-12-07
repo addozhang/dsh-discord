@@ -101,6 +101,21 @@ describe('host capability boundary', () => {
     expect(() => { validateHostCapabilities(name => services[name]); }).not.toThrow()
   })
 
+  it('activates on a 0.2.3-alpha.4+ host where modelCatalog moved to modelController.catalog', () => {
+    const services = validServices()
+    const { modelCatalog: _removed, ...sessionWithoutCatalog } = controllerMembers()
+    services.sessionController = sessionWithoutCatalog
+    services.modelController = { catalog: () => {} }
+    expect(() => { validateHostCapabilities(name => services[name]); }).not.toThrow()
+  })
+
+  it('fails loud when neither sessionController.modelCatalog nor modelController.catalog is available', () => {
+    const services = validServices()
+    const { modelCatalog: _removed, ...sessionWithoutCatalog } = controllerMembers()
+    services.sessionController = sessionWithoutCatalog
+    expect(() => { validateHostCapabilities(name => services[name]); }).toThrow(/modelCatalog.*modelController|modelController.*modelCatalog/s)
+  })
+
   it('apply refuses a context whose required services are absent', () => {
     const ctx = { get: () => undefined, logger: { debug: () => {} } }
     expect(() => { apply(ctx as never); }).toThrow(/sessionController/)

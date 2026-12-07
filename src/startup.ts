@@ -34,7 +34,10 @@ export type HostServiceName = (typeof REQUIRED_HOST_SERVICES)[number]
  * refused; refuse rather than probe at runtime.
  */
 const REQUIRED_CONTRACT_MEMBERS: Record<HostServiceName, readonly string[]> = {
-  sessionController: ['prompt', 'create', 'list', 'cancel', 'updateQueue', 'selectModel', 'modelCatalog', 'follow', 'control', 'resolveAgent'],
+  // `modelCatalog` moved from `sessionController` to `modelController.catalog`
+  // in dsh 0.2.3-alpha.4; validated below as a cross-generation OR contract so
+  // one build activates cleanly across both 0.2.1..0.2.3-alpha.3 and 0.2.3-alpha.4+.
+  sessionController: ['prompt', 'create', 'list', 'cancel', 'updateQueue', 'selectModel', 'follow', 'control', 'resolveAgent'],
   workspaceController: ['follow'],
   sessionQuery: ['observeSession'],
   credentials: ['resolve', 'describe', 'set', 'unset'],
@@ -65,7 +68,7 @@ function missingMembers(service: unknown, required: readonly string[]): string[]
  * returns the service value or `undefined` when absent. Throws one aggregated
  * `TypeError` naming every missing service and every missing contract member.
  */
-export function validateHostCapabilities(resolveService: (name: HostServiceName) => unknown): void {
+export function validateHostCapabilities(resolveService: (name: HostServiceName | 'modelController') => unknown): void {
   const missing: string[] = []
   const incompatible: string[] = []
   for (const name of REQUIRED_HOST_SERVICES) {
@@ -76,6 +79,16 @@ export function validateHostCapabilities(resolveService: (name: HostServiceName)
     }
     const gaps = missingMembers(service, REQUIRED_CONTRACT_MEMBERS[name])
     if (gaps.length > 0) incompatible.push(`${name} lacks ${gaps.map(member => `'${member}'`).join(', ')}`)
+  }
+  const session = resolveService('sessionController')
+  if (session !== undefined && session !== null) {
+    const model = resolveService('modelController')
+    const hasLegacyCatalog = typeof (session as Record<string, unknown>)['modelCatalog'] === 'function'
+    const hasModelControllerCatalog = model !== undefined && model !== null
+      && typeof (model as Record<string, unknown>)['catalog'] === 'function'
+    if (!hasLegacyCatalog && !hasModelControllerCatalog) {
+      incompatible.push("neither sessionController.modelCatalog nor modelController.catalog is available")
+    }
   }
   const parts = [
     missing.length > 0 ? `missing DSH host service(s) ${missing.map(name => `'${name}'`).join(', ')}` : undefined,

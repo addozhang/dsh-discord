@@ -63,7 +63,11 @@ export interface DshSessionControllerFace {
     model: string
     reasoningEffort?: string
   }): Promise<{ selected: ModelSelectionShape }>
-  modelCatalog(): Promise<ModelCatalogWireShape>
+  /**
+   * Host-wide model catalog on hosts through 0.2.3-alpha.3. From
+   * 0.2.3-alpha.4 onward this moved to `modelController.catalog()`.
+   */
+  modelCatalog?: () => Promise<ModelCatalogWireShape>
   /** Per-session durable journal stream (live frames after one opening snapshot). */
   follow(request: {
     address: { kind: 'session'; sessionId: string }
@@ -124,7 +128,16 @@ export interface DshPermissionPresetsFace {
   catalog(): Promise<{ options?: unknown }>
 }
 
-/** The host-generation model catalog (`session/modelCatalog`, host-wide). */
+/**
+ * Narrow slice of `modelController` (`dsh-api-settings-controller`, introduced
+ * in 0.2.3-alpha.4 when `sessionController.modelCatalog` moved to the `models`
+ * namespace).
+ */
+export interface DshModelControllerFace {
+  catalog(): Promise<ModelCatalogWireShape>
+}
+
+/** The host-generation model catalog (`models/catalog`, formerly `session/modelCatalog`). */
 export interface ModelCatalogWireShape {
   default: ModelSelectionShape
   routableProviders: string[]
@@ -139,6 +152,11 @@ export interface DshHostFace {
   sessionQuery: DshSessionQueryFace
   commands: DshCommandsFace
   permissionPresets: DshPermissionPresetsFace
+  /**
+   * Optional 0.2.3-alpha.4+ model catalog service (or lazy resolver). Absent
+   * on hosts through 0.2.3-alpha.3, which serve `session.modelCatalog()`.
+   */
+  modelController?: DshModelControllerFace | (() => DshModelControllerFace | undefined) | undefined
 }
 
 /**
@@ -160,6 +178,10 @@ export function resolveHostFace(ctx: { get(name: string): unknown }): DshHostFac
     sessionQuery: ctx.get('sessionQuery') as DshSessionQueryFace,
     commands: ctx.get('commands') as DshCommandsFace,
     permissionPresets: ctx.get('permissionPresets') as DshPermissionPresetsFace,
+    modelController: () => {
+      const service = ctx.get('modelController')
+      return service !== undefined && service !== null ? service as DshModelControllerFace : undefined
+    },
   }
 }
 
@@ -856,7 +878,18 @@ export async function sessionModels(
   const log = options.log
   let catalog: ModelCatalogWireShape
   try {
-    catalog = await withRpcTimeout(dsh.session.modelCatalog(), timeoutMs)
+    const modelController = typeof dsh.modelController === 'function' ? dsh.modelController() : dsh.modelController
+    const legacyCatalog = dsh.session.modelCatalog
+    const catalogPromise = typeof modelController?.catalog === 'function'
+      ? modelController.catalog()
+      : typeof legacyCatalog === 'function'
+        ? legacyCatalog.call(dsh.session)
+        : undefined
+    if (catalogPromise === undefined) {
+      log?.('discord_models_failed', { sessionId: request.sessionId, code: 'unavailable' })
+      return { outcome: 'failed' }
+    }
+    catalog = await withRpcTimeout(catalogPromise, timeoutMs)
   } catch (cause) {
     if (cause instanceof RpcTimeoutError) {
       log?.('discord_models_timeout', { sessionId: request.sessionId })

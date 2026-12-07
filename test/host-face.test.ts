@@ -58,7 +58,7 @@ function face(
       routableProviders: ['p'],
       groups: [],
       failures: [],
-    })) as ReturnType<SessionFace['modelCatalog']>,
+    })) as ReturnType<NonNullable<SessionFace['modelCatalog']>>,
     follow: () => { throw new Error('not under test') },
     control: () => { throw new Error('not under test') },
     resolveAgent: () => Promise.resolve({ agent: { id: 'agent-1' } }) as ReturnType<SessionFace['resolveAgent']>,
@@ -517,5 +517,78 @@ describe('sessionModels (modelCatalog + modelSelection projection)', () => {
     const f = face()
     ;(f as unknown as { __setModelCatalog: (fn: () => Promise<unknown>) => void }).__setModelCatalog(() => Promise.reject(remoteError('gateway/internal', 'boom')))
     await expect(sessionModels(f, { sessionId: 's-1' })).resolves.toEqual({ outcome: 'failed' })
+  })
+
+  it('reads the catalog from modelController.catalog() when sessionController.modelCatalog is absent (0.2.3-alpha.4+)', async () => {
+    const f = face(
+      undefined,
+      undefined,
+      undefined,
+      () => Promise.resolve({
+        projections: { values: { modelSelection: { lastUsed: null, next: { provider: 'deepseek-official', model: 'deepseek-flash' } } } },
+      }),
+    )
+    delete (f.session as { modelCatalog?: unknown }).modelCatalog
+    const catalogRead = () => Promise.resolve({
+      default: { provider: 'deepseek-official', model: 'deepseek-flash' },
+      routableProviders: ['deepseek-official'],
+      groups: [{ id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }] }],
+      failures: [],
+    })
+    const hostWithModelController: DshHostFace = {
+      ...f,
+      modelController: { catalog: catalogRead },
+    }
+    await expect(sessionModels(hostWithModelController, { sessionId: 's-1' })).resolves.toEqual({
+      outcome: 'completed',
+      models: {
+        current: { provider: 'deepseek-official', model: 'deepseek-flash' },
+        routable: true,
+        groups: [{ id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }] }],
+        failures: [],
+      },
+    })
+  })
+
+  it('prefers modelController.catalog() via lazy resolver when both host faces exist', async () => {
+    const f = face()
+    let legacyCalled = false
+    let modernCalled = false
+    ;(f as unknown as { __setModelCatalog: (fn: () => Promise<unknown>) => void }).__setModelCatalog(() => {
+      legacyCalled = true
+      return Promise.resolve({ default: { provider: 'old', model: 'm' }, routableProviders: ['old'], groups: [], failures: [] })
+    })
+    const host: DshHostFace = {
+      ...f,
+      modelController: () => ({
+        catalog: () => {
+          modernCalled = true
+          return Promise.resolve({
+            default: { provider: 'new', model: 'm2' },
+            routableProviders: ['new'],
+            groups: [{ id: 'new', name: 'New', models: [] }],
+            failures: [],
+          })
+        },
+      }),
+    }
+    const result = await sessionModels(host, { sessionId: 's-1' })
+    expect(modernCalled).toBe(true)
+    expect(legacyCalled).toBe(false)
+    expect(result).toMatchObject({
+      outcome: 'completed',
+      models: { current: { provider: 'new', model: 'm2' }, routable: true },
+    })
+  })
+
+  it('maps a synchronous throw from modelController resolution or catalog() onto failed', async () => {
+    const f = face()
+    const host: DshHostFace = {
+      ...f,
+      modelController: {
+        catalog: () => { throw new Error('fiber disposed') },
+      },
+    }
+    await expect(sessionModels(host, { sessionId: 's-1' })).resolves.toEqual({ outcome: 'failed' })
   })
 })

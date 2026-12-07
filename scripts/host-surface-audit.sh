@@ -86,7 +86,7 @@ if [[ ! -d "$SESSION_DIR" ]]; then
   SESSION_DIR=$(find "$DEEPSEEK_DIR" -maxdepth 1 -name "*session-controller" -type d | head -1)
 fi
 echo "── 2. sessionController methods ──"
-for m in prompt create cancel updateQueue selectModel modelCatalog follow control resolveAgent; do
+for m in prompt create cancel updateQueue selectModel follow control resolveAgent; do
   actual=$(check_grep "$SESSION_DIR" "$m(")
   check "method '$m'" "FOUND" "$actual"
 done
@@ -97,6 +97,37 @@ if grep -qr "list(signal)" "$SESSION_DIR/lib/index.js" 2>/dev/null; then
 else
   found=$(check_grep "$SESSION_DIR" "list(")
   check "method 'list' (signal-only)" "FOUND:signal-only" "$found:$(grep -o 'list([^)]*' "$SESSION_DIR/lib/index.js" 2>/dev/null | head -1)"
+fi
+echo ""
+
+# ── 2b. Model catalog surface ───────────────────────────────────────────────
+# Through 0.2.3-alpha.3, `sessionController.modelCatalog()` served the global
+# model catalog. From 0.2.3-alpha.4 onward, it moved to `modelController.catalog()`
+# in `@deepseek-ai/dsh-api-settings-controller` (namespace `models`).
+echo "── 2b. Model catalog surface ──"
+MODEL_CAT_GEN=$(node -e '
+  const v = process.argv[1];
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v);
+  if (!m) { console.log("model-controller"); process.exit(0); }
+  const [maj, min, pat] = [+m[1], +m[2], +m[3]];
+  const pre = m[4] || "";
+  if ((maj === 0 && min < 2) || (maj === 0 && min === 2 && (pat < 3 || (pat === 3 && /^alpha\.[123]$/.test(pre))))) {
+    console.log("session-controller");
+  } else {
+    console.log("model-controller");
+  }
+' "$HOST_VER")
+SETTINGS_CTRL_DIR="$DEEPSEEK_DIR/dsh-api-settings-controller"
+if [[ "$MODEL_CAT_GEN" == "model-controller" ]]; then
+  actual=$(check_grep "$SETTINGS_CTRL_DIR" "super([A-Za-z]*, ['\"]modelController['\"]")
+  check "model-controller host: service 'modelController' present" "FOUND" "$actual"
+  actual=$(check_grep "$SETTINGS_CTRL_DIR" "catalog(")
+  check "model-controller host: modelController.catalog() present" "FOUND" "$actual"
+  actual=$(check_grep "$SESSION_DIR" "modelCatalog(")
+  check "model-controller host: sessionController.modelCatalog() retired" "NOT_FOUND" "$actual"
+else
+  actual=$(check_grep "$SESSION_DIR" "modelCatalog(")
+  check "legacy-model-catalog host: sessionController.modelCatalog() present" "FOUND" "$actual"
 fi
 echo ""
 

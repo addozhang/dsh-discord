@@ -623,6 +623,36 @@ thread binding + intent 落盘）。设置卡片（Settings→Discord）：guild
 - 环境侧注：`web-test` 原默认模型 `zai-coding-cn/glm-5.4` 先因未设思考档位返回上游
   400（code `1210`），设 `low` 后返回上游 429（code `1113` 余额不足）；通过
   `/model select` 切至 `deepseek-official/deepseek-flash` 完成全链验证
+
+**0.2.3-alpha.4 审计、适配与真机验证（2026-12-07，alpha 通道；CLI 已升 alpha.4；issue #20）**：
+
+- dist-tags：`latest` = `next` = `0.2.2-rc.5`，`alpha` = `0.2.3-alpha.4`。CI 审计触发
+  issue #20（52 OK / 0 CHANGED / 1 MISSING）：**破坏点**为 `sessionController.modelCatalog()`
+  从 `dsh-api-session-controller` 移除，迁移至 `@deepseek-ai/dsh-api-settings-controller`
+  注册的新 Cordis 服务 **`modelController.catalog()`**（namespace `models`，RPC
+  `models/catalog`，返回值 `{default, routableProviders, groups, failures}` 与旧版一致，
+  模型项新增可选展示字段 `badge`）。发布版 `0.6.11` / `0.6.12-rc.1` 的启动探针硬性要求
+  `sessionController.modelCatalog` → 在 `0.2.3-alpha.4` 上拒绝激活
+- **双代际适配（16.117，2026-12-07）**：
+  - Cordis 4.x `inject` 无可选依赖语法，`modelController` 不可写入必需 `inject`（否则
+    `<=0.2.3-alpha.3` 永挂 pending）；通过 `ctx.get('modelController')` 按需读取
+  - `src/startup.ts` 将 `modelCatalog` 移出 `sessionController` 固定列表，改为跨代 OR
+    契约校验：`sessionController.modelCatalog` 或 `modelController.catalog` 至少存在其一
+  - `src/dsh/host-face.ts` 的 `resolveHostFace()` 挂载懒解析 `modelController`，`sessionModels()`
+    优先调用 `modelController.catalog()`、回退 `session.modelCatalog()`
+  - `scripts/host-surface-audit.sh` 拆分 2b 节按版本分代校验（`>=0.2.3-alpha.4` 55 OK /
+    `<=0.2.3-alpha.3` 53 OK，双线全绿）
+- 宿主树核心依赖：`cordis 4.2.0-alpha.3`、`schemastery 3.20.0-alpha.3`、`zod 4.6.6`
+- 本地检查：`pnpm build` / `typecheck` / `lint` / **94 files / 905 tests** 全绿
+- 真机（`0.2.3-alpha.4` CLI + `web-test` 装本地修复 tarball，Bot Test Server）：
+  - 零门禁/零 pending 激活，启动瞬间 `ctx.get('modelController')` 已就绪
+  - `bash scripts/real-machine-full.sh` **8 passed / 0 failed**（RPC 401/200 + Web
+    Settings → Discord 卡片零报错、REST smoke 9/9、ack 297/294/296ms、幂等 bind、
+    mention E2E 线程 `1579376564955648193` + finalize、ask modal E2E 线程
+    `1579376726226501633` 弹窗→提交→退休→续跑 + trace 零失败）
+  - 绑定线程 `1579376726226501633` 内专项验证 `modelController.catalog()`：`/model show`
+    287ms 返回 `Current model: deepseek-official/deepseek-flash · Available providers: 4`；
+    `/model select` 288ms 正常弹出 `Select a provider` 交互选择器
 - **插件列表显示名/描述/图标（`locale/` meta 约定）**：宿主 `dsh-app-boot` 的
   `readPluginMeta`（`pluginPackages.metaOf`）不执行插件代码、只读静态资源——
   标题回退链 = `locale/<lang>.json` 的 `meta.title` → package.json `name` →
@@ -652,8 +682,9 @@ thread binding + intent 落盘）。设置卡片（Settings→Discord）：guild
 
 - **CLI = latest 稳定**：`npm view @deepseek-ai/dsh dist-tags` 的 `latest` 对齐
   `dsh --version`；不追 alpha/next（除非明确要求）
-- **当前例外（2026-12-01，用户要求）**：为验证 `0.2.3-alpha.3`，CLI **在
-  alpha.3**，不与 `latest`（rc.5）对齐。alpha 上须用 0.6.11+（0.6.10 拒活）；
+- **当前例外（2026-12-07，用户要求）**：为验证 `0.2.3-alpha.4`，CLI **在
+  alpha.4**，不与 `latest`（rc.5）对齐。alpha.4 上须用含 16.117 修复的构建（`0.6.11` /
+  `0.6.12-rc.1` 因缺少 `sessionController.modelCatalog` 拒活）；
   node v26.0.0 低于 alpha engines（仅警告）。回基线：`/opt/homebrew/bin/npm i -g
   @deepseek-ai/dsh@0.2.2-rc.5`
 - **环境三件套**：CLI 宿主 + `web-test` profile + 调试 Chrome（9222）；测试
@@ -854,11 +885,12 @@ scripts/host-surface-audit.sh --latest            # 审计 stable
 
 ### 接触面清单（审计脚本覆盖的全部）
 
-10 inject 服务（+commands、permissionPresets）+ 10 sessionController 方法
-（+resolveAgent）+ 6 workspaceController 方法 +
+10 inject 服务（+commands、permissionPresets）+ 9 sessionController 方法
+（+resolveAgent）+ 模型目录双代际检查（`<=0.2.3-alpha.3` 1 项 / `>=0.2.3-alpha.4`
+3 项：`modelController` 服务、`catalog()`、`modelCatalog()` 退役）+ 6 workspaceController 方法 +
 2 ask 服务入口 + 5 项权限面检查 + 4 settings 面检查（+2 已删符号确认未复活）+
 4 client 类型包（+2 已死包确认未复活）+ 通道围栏双语义项 + 双层事件信封与
-snapshot 帧 = 当前 **53 项检查**（脚本随迁移增补；0.2.1-rc.2 基线全绿；installSection
+snapshot 帧 = 当前 **53 项（`<=0.2.3-alpha.3`）/ 55 项（`>=0.2.3-alpha.4`）检查**（脚本随迁移增补；0.2.1-rc.2 基线全绿；installSection
 检查语义已随 Config 迁移完成翻转——缺席=正确，回归出现才告警；dsh-client-ui-slots
 检查语义按三段世代感知切换（`<0.2.1` 树内、`0.2.1..0.2.3-alpha.2` 仅 registry、
 `>=0.2.3-alpha.3` 重新作为 `dsh-web-app` 直接依赖回到宿主树）；baseline() 内部一元
