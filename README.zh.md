@@ -40,9 +40,11 @@
 
 | 通道 | 适配器 | dsh CLI | 安装命令 |
 |---|---|---|---|
-| **stable（0.2.2 线）** | `0.6.12` — npm `latest` | `0.2.2-rc.5` — npm `latest` / `next` | `dsh plugin --profile web add @addozhang/dsh-discord` |
-| **预发布（0.2.3 线）** | `0.6.12` — npm `latest` | `0.2.3-alpha.4` — npm `alpha` | `dsh plugin --profile web add @addozhang/dsh-discord@0.6.12` |
+| **latest（0.3.0 线）** | `0.6.13` — npm `latest` | `0.3.0-rc.2` — npm `latest` / `next` | `dsh plugin --profile web add @addozhang/dsh-discord` |
+| **0.2.x 线** | `0.6.13` — npm `latest` | `0.2.2-rc.5` / `0.2.3-alpha.4` | `dsh plugin --profile web add @addozhang/dsh-discord` |
 | 旧线（0.1.7） | `0.5.0` — 精确版本号 | `0.1.7-rc.1` — 精确版本号 | `dsh plugin --profile web add @addozhang/dsh-discord@0.5.0` |
+
+- **适配器 `0.6.13` 新增 dsh `0.3.0` 线支持**（2026-12-15）：放宽 `engines.dsh` 至 `^0.2.1-rc.2 || ^0.3.0-alpha.1`（继续拦截 `<0.2.1-rc.2` 与 `0.4.0+`），对齐 `schemastery`（`3.20.0`）及 `0.3.0-rc.2` / `cordis 4.2.0` 类型依赖，并兼容释放 `0.3.0` 中 `sessionQuery.observeSession()` 返回的同步 `Symbol.dispose` 租约。已在 `dsh@0.3.0-rc.2` 上通过 55/55 接触面审计与 `web-test` 启动冒烟验证。
 
 - **适配器 `0.6.5+` 不再随包携带任何 dsh 内部包**：`dsh-storage-domain` 的声明辅助（`defineDomain`/`domainTable`）已内联进插件，宿主的 `storageDomain` 服务按结构化契约消费。因此 dsh CLI / Desktop 在 0.2.x 线内升级（含 `0.2.1-rc.5` 起生效的插件精确版本兼容门）不会再禁用本插件。宿主 API 面仍由 startup 探针守护——宿主缺少所需服务面时拒绝激活并给出一条可操作诊断。
 - **适配器 `0.6.9` 已在 dsh `0.2.2-rc.3` 上完成接触面审计与真机验证**（2026-11-14），并修复线程内系统消息被当作 prompt 提交的问题——重命名、置顶、建线程等通知现在在 ingress 边界就被拒收（issue #17）。0.2.2 线内单纯的 patch 级宿主升级本身不需要适配器发版，且 `0.6.5+` 不携带 dsh 内部包，精确版本兼容门无从触发。

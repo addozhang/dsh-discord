@@ -62,16 +62,20 @@ describe('declares the dsh versions the adapter supports (engines.dsh)', () => {
   })
 
   it('admits every dsh line the adapter was real-machine verified on', () => {
-    const verified = ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.5', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4']
+    const verified = [
+      '0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.5',
+      '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4',
+      '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2',
+    ]
     expect(verified.filter((version) => !hostAdmits(version))).toEqual([])
   })
 
   it('refuses hosts below the verified floor and the next minor line, prereleases included', () => {
-    // A bare `<0.3.0` upper bound ADMITS 0.3.0-alpha.1 under includePrerelease;
-    // the caret form desugars to `<0.3.0-0`, which keeps it out. Pin that
+    // A bare `<0.4.0` upper bound ADMITS 0.4.0-alpha.1 under includePrerelease;
+    // the caret form desugars to `<0.4.0-0`, which keeps it out. Pin that
     // property of the host's matcher so this test can never pass vacuously.
-    expect(satisfies('0.3.0-alpha.1', '>=0.2.1-rc.2 <0.3.0', { includePrerelease: true })).toBe(true)
-    const refused = ['0.2.0-rc.2', '0.2.1-rc.1', '0.3.0-alpha.1', '0.3.0']
+    expect(satisfies('0.4.0-alpha.1', '>=0.2.1-rc.2 <0.4.0', { includePrerelease: true })).toBe(true)
+    const refused = ['0.2.0-rc.2', '0.2.1-rc.1', '0.4.0-alpha.1', '0.4.0']
     expect(refused.filter((version) => hostAdmits(version))).toEqual([])
   })
 })

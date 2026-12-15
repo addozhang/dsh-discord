@@ -102,7 +102,7 @@ export interface DshSessionQueryFace {
   observeSession(sessionId: string): Promise<{
     header?: { cwd?: string }
     projections?: { values?: Record<string, unknown> }
-  } & Partial<AsyncDisposable>>
+  } & Partial<AsyncDisposable> & Partial<Disposable>>
 }
 
 /**
@@ -848,6 +848,7 @@ async function readSessionSelection(
     }
   } finally {
     const dispose = (observation as { [Symbol.asyncDispose]?: () => unknown } | undefined)?.[Symbol.asyncDispose]
+      ?? (observation as { [Symbol.dispose]?: () => unknown } | undefined)?.[Symbol.dispose]
       ?? (observation as { dispose?: () => unknown } | undefined)?.dispose
     if (typeof dispose === 'function') {
       // The asyncDispose convention returns a promise: a rejection there
@@ -1065,6 +1066,7 @@ async function readSessionPermission(
     return typeof current === 'string' ? current : undefined
   } finally {
     const dispose = (observation as { [Symbol.asyncDispose]?: () => unknown } | undefined)?.[Symbol.asyncDispose]
+      ?? (observation as { [Symbol.dispose]?: () => unknown } | undefined)?.[Symbol.dispose]
       ?? (observation as { dispose?: () => unknown } | undefined)?.dispose
     if (typeof dispose === 'function') {
       // See readSessionSelection: the disposal promise's rejection is

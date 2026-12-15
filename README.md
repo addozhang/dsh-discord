@@ -40,9 +40,11 @@ Each adapter release follows the dsh host surface it was actually verified again
 
 | Channel | Adapter | dsh CLI | Install |
 |---|---|---|---|
-| **stable (0.2.2 line)** | `0.6.12` — npm `latest` | `0.2.2-rc.5` — npm `latest` / `next` | `dsh plugin --profile web add @addozhang/dsh-discord` |
-| **prerelease (0.2.3 line)** | `0.6.12` — npm `latest` | `0.2.3-alpha.4` — npm `alpha` | `dsh plugin --profile web add @addozhang/dsh-discord@0.6.12` |
+| **latest (0.3.0 line)** | `0.6.13` — npm `latest` | `0.3.0-rc.2` — npm `latest` / `next` | `dsh plugin --profile web add @addozhang/dsh-discord` |
+| **0.2.x line** | `0.6.13` — npm `latest` | `0.2.2-rc.5` / `0.2.3-alpha.4` | `dsh plugin --profile web add @addozhang/dsh-discord` |
 | Legacy (0.1.7 line) | `0.5.0` — exact version | `0.1.7-rc.1` — exact version | `dsh plugin --profile web add @addozhang/dsh-discord@0.5.0` |
+
+- **Adapter `0.6.13` adds dsh `0.3.0` line support** (2026-12-15): widens `engines.dsh` to `^0.2.1-rc.2 || ^0.3.0-alpha.1` (still refusing `<0.2.1-rc.2` and `0.4.0+`), aligns `schemastery` (`3.20.0`) and devDependencies with `0.3.0-rc.2` / `cordis 4.2.0`, and disposes sync `Symbol.dispose` leases returned by `sessionQuery.observeSession()`. Audited clean on `0.3.0-rc.2` (55/55 OK) and smoke-verified on `web-test` with `dsh@0.3.0-rc.2`.
 
 - **Adapter `0.6.5+` ships no dsh-internal packages.** The `dsh-storage-domain` declaration helpers (`defineDomain`/`domainTable`) are mirrored inside the plugin, and the host's `storageDomain` service is consumed through a structural contract. Upgrading the dsh CLI or Desktop within the 0.2.x line (including the exact-version plugin gate introduced in `0.2.1-rc.5`) therefore no longer disables this plugin. The host API surface is still guarded by the startup probe — a host lacking a required service surface refuses activation with one actionable diagnostic.
 - **Adapter `0.6.9` is verified against dsh `0.2.2-rc.3`** (host-surface audit and real-machine matrix, 2026-11-14). It also fixes system messages inside bound threads being ingested as prompts — rename, pin and thread-created notices are now rejected at ingress (issue #17). A patch-level host bump inside the 0.2.2 line needs no adapter release by itself, and `0.6.5+` carries no dsh-internal packages for the exact-version gate to trip.

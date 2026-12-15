@@ -170,6 +170,17 @@ describe('createPermissionPort', () => {
     expect(disposed).toBe(1)
   })
 
+  it('disposes sync Symbol.dispose observations (dsh 0.3.0 SessionObservation lease)', async () => {
+    let disposed = 0
+    const observation = {
+      projections: { values: { permissions: { currentValue: 'workspace-write' } } },
+      [Symbol.dispose]: () => { disposed += 1 },
+    }
+    const port = createPermissionPort(permissionFace({ observe: () => Promise.resolve(observation) }), { log: () => {} })
+    await expect(port.current('sess-1')).resolves.toEqual({ outcome: 'completed', preset: 'workspace-write' })
+    expect(disposed).toBe(1)
+  })
+
   it('absorbs a rejecting observation disposal instead of leaving it unhandled', async () => {
     const events: string[] = []
     const observation = {
